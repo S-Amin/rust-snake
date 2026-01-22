@@ -1,7 +1,7 @@
 use std::{
     io::{stdout, Result, Stdout, Write},
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use crossterm::{
@@ -48,9 +48,9 @@ fn main() -> Result<()> {
         died: false,
     };
 
-    let mut last_boost: Instant = Instant::now() - Duration::from_millis(1000);
-
+    let mut last_boost: u16 = 0;
     let mut tick: u16 = 1;
+
     // run the game loop
     while !world.died {
         if tick > 1000 {
@@ -63,16 +63,34 @@ fn main() -> Result<()> {
             match evt {
                 Event::Key(key_event) => {
                     if key_event.code == world.snake.body[0].2 {
-                        last_boost = Instant::now();
+                        last_boost = 0;
+                        world.snake.speed = 2;
                     } else {
-                        last_boost = Instant::now() - Duration::from_millis(1000);
+                        last_boost = 50;
+                        world.snake.speed = 7;
 
                         match key_event.code {
                             KeyCode::Char('q') => break,
-                            KeyCode::Down => world.snake.body[0].2 = KeyCode::Down,
-                            KeyCode::Up => world.snake.body[0].2 = KeyCode::Up,
-                            KeyCode::Left => world.snake.body[0].2 = KeyCode::Left,
-                            KeyCode::Right => world.snake.body[0].2 = KeyCode::Right,
+                            KeyCode::Down => {
+                                if world.snake.body[0].2 != KeyCode::Up {
+                                    world.snake.body[0].2 = KeyCode::Down;
+                                }
+                            }
+                            KeyCode::Up => {
+                                if world.snake.body[0].2 != KeyCode::Down {
+                                    world.snake.body[0].2 = KeyCode::Up
+                                }
+                            }
+                            KeyCode::Left => {
+                                if world.snake.body[0].2 != KeyCode::Right {
+                                    world.snake.body[0].2 = KeyCode::Left
+                                }
+                            }
+                            KeyCode::Right => {
+                                if world.snake.body[0].2 != KeyCode::Left {
+                                    world.snake.body[0].2 = KeyCode::Right
+                                }
+                            }
                             _ => {}
                         }
                     }
@@ -80,23 +98,22 @@ fn main() -> Result<()> {
                 _ => {}
             }
         } else {
-            if Instant::now().duration_since(last_boost) > Duration::from_millis(150) {
+            if last_boost > 12 {
                 world.snake.speed = 7;
             }
         }
 
-        // update tick
-        calc_snake_next_pos(&mut world, tick);
-
         // physics update
-        physics(&mut world)?;
+        physics(&mut world, tick)?;
 
         // render the world
         draw(&mut sc, &world)?;
-        draw_stat(&sc, world.snake.speed)?;
+        show_stat(&sc, &world, 100 / world.snake.speed)?;
 
         thread::sleep(Duration::from_millis(10));
+
         tick += 1;
+        last_boost += 1;
     }
 
     sc.execute(Show)?;
@@ -104,7 +121,8 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn physics(world: &mut World) -> Result<()> {
+fn physics(world: &mut World, tick: u16) -> Result<()> {
+    calc_snake_next_pos(world, tick);
     eat(world)?;
     Ok(())
 }
@@ -169,11 +187,12 @@ fn calc_pos(max_val: u16, value: u16, speed: i8) -> u16 {
     }
 }
 
-fn draw_stat(mut sc: &Stdout, speed: u16) -> Result<()> {
-    sc.queue(MoveTo(0, 0))?;
-    sc.queue(Print(format!("speed: {}", speed)))?;
-
-    sc.flush()?;
+fn show_stat(mut sc: &Stdout, world: &World, speed: u16) -> Result<()> {
+    sc.queue(MoveTo(0, 0))?
+        .queue(Print(format!("speed: {}", speed)))?
+        .queue(MoveTo(0, 1))?
+        .queue(Print(format!("{:?}", world.snake.body)))?
+        .flush()?;
     Ok(())
 }
 
