@@ -1,14 +1,13 @@
 use std::{
     io::{stdout, Result, Stdout, Write},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use crossterm::{
     cursor::{Hide, MoveTo, Show},
     event::{self, Event, KeyCode},
-    execute,
-    style::{Color, Print, ResetColor, SetBackgroundColor, SetForegroundColor},
+    style::Print,
     terminal::{disable_raw_mode, enable_raw_mode, size, Clear, ClearType},
     ExecutableCommand, QueueableCommand,
 };
@@ -17,21 +16,13 @@ struct World {
     max_x: u16,
     max_y: u16,
     snake: Snake,
-    food: (u16, u16),
+    foods: Vec<(u16, u16)>,
     died: bool,
 }
 
-enum Direction {
-    Up,
-    Down,
-    Left,
-    Right,
-}
-
 struct Snake {
-    body: Vec<(u16, u16)>,
+    body: Vec<(u16, u16, KeyCode)>,
     speed: u16,
-    direction: Direction,
 }
 
 fn main() -> Result<()> {
@@ -46,44 +37,66 @@ fn main() -> Result<()> {
         max_x: max_x,
         max_y: max_y,
         snake: Snake {
-            body: vec![(max_x / 2, max_y / 2)],
-            speed: 2,
-            direction: Direction::Up,
+            body: vec![
+                (max_x / 2, max_y / 2, KeyCode::Left),
+                (max_x / 2 + 1, max_y / 2, KeyCode::Left),
+                (max_x / 2 + 2, max_y / 2, KeyCode::Left),
+            ],
+            speed: 7,
         },
-        food: (10, 10),
+        foods: vec![(10, 10), (20, 20), (40, 5)],
         died: false,
     };
 
+    let mut last_boost: Instant = Instant::now() - Duration::from_millis(1000);
+
+    let mut tick: u16 = 1;
     // run the game loop
     while !world.died {
+        if tick > 1000 {
+            tick = 1;
+        }
+
         // handle input
         if event::poll(Duration::from_millis(10))? {
             let evt = event::read()?;
             match evt {
-                Event::Key(key_event) => match key_event.code {
-                    KeyCode::Char('q') => {
-                        break;
+                Event::Key(key_event) => {
+                    if key_event.code == world.snake.body[0].2 {
+                        last_boost = Instant::now();
+                    } else {
+                        last_boost = Instant::now() - Duration::from_millis(1000);
+
+                        match key_event.code {
+                            KeyCode::Char('q') => break,
+                            KeyCode::Down => world.snake.body[0].2 = KeyCode::Down,
+                            KeyCode::Up => world.snake.body[0].2 = KeyCode::Up,
+                            KeyCode::Left => world.snake.body[0].2 = KeyCode::Left,
+                            KeyCode::Right => world.snake.body[0].2 = KeyCode::Right,
+                            _ => {}
+                        }
                     }
-                    KeyCode::Down => world.snake.direction = Direction::Down,
-                    KeyCode::Up => world.snake.direction = Direction::Up,
-                    KeyCode::Left => world.snake.direction = Direction::Left,
-                    KeyCode::Right => world.snake.direction = Direction::Right,
-                    _ => {}
-                },
+                }
                 _ => {}
             }
         } else {
-            // timeout
+            if Instant::now().duration_since(last_boost) > Duration::from_millis(150) {
+                world.snake.speed = 7;
+            }
         }
 
         // update tick
-        calc_snake_next_pos(&mut world);
+        calc_snake_next_pos(&mut world, tick);
 
         // physics update
+        physics(&mut world)?;
 
         // render the world
         draw(&mut sc, &world)?;
-        thread::sleep(Duration::from_millis((200 / world.snake.speed) as u64))
+        draw_stat(&sc, world.snake.speed)?;
+
+        thread::sleep(Duration::from_millis(10));
+        tick += 1;
     }
 
     sc.execute(Show)?;
@@ -91,25 +104,56 @@ fn main() -> Result<()> {
     Ok(())
 }
 
+fn physics(world: &mut World) -> Result<()> {
+    eat(world)?;
+    Ok(())
+}
+
 fn draw(mut sc: &Stdout, world: &World) -> Result<()> {
     sc.execute(Clear(ClearType::All))?;
 
+    // Draw head
     sc.queue(MoveTo(world.snake.body[0].0, world.snake.body[0].1))?;
-    sc.queue(Print("S"))?;
+    sc.queue(Print("■"))?;
+    for b in &world.snake.body[1..] {
+        sc.queue(MoveTo(b.0, b.1))?;
+        if b.2 == KeyCode::Up || b.2 == KeyCode::Down {
+            sc.queue(Print("█"))?;
+        } else {
+            sc.queue(Print("■"))?;
+        }
+    }
 
-    sc.queue(MoveTo(world.food.0, world.food.1))?;
-    sc.queue(Print("F"))?;
+    for f in &world.foods {
+        sc.queue(MoveTo(f.0, f.1))?;
+        sc.queue(Print("F"))?;
+    }
 
     sc.flush()?;
     Ok(())
 }
 
-fn calc_snake_next_pos(world: &mut World) {
-    match world.snake.direction {
-        Direction::Down => world.snake.body[0].1 = calc_pos(world.max_y, world.snake.body[0].1, 1),
-        Direction::Up => world.snake.body[0].1 = calc_pos(world.max_y, world.snake.body[0].1, -1),
-        Direction::Right => world.snake.body[0].0 = calc_pos(world.max_x, world.snake.body[0].0, 1),
-        Direction::Left => world.snake.body[0].0 = calc_pos(world.max_x, world.snake.body[0].0, -1),
+fn calc_snake_next_pos(world: &mut World, tick: u16) {
+    if tick % world.snake.speed != 0 {
+        return;
+    }
+
+    let mut prev_dir: KeyCode = world.snake.body[0].2;
+
+    for i in 0..world.snake.body.len() {
+        let b = &mut world.snake.body[i];
+        let direction = b.2;
+
+        match direction {
+            KeyCode::Up => b.1 = calc_pos(world.max_y, b.1, -1),
+            KeyCode::Down => b.1 = calc_pos(world.max_y, b.1, 1),
+            KeyCode::Left => b.0 = calc_pos(world.max_x, b.0, -1),
+            KeyCode::Right => b.0 = calc_pos(world.max_x, b.0, 1),
+            _ => {}
+        }
+
+        b.2 = prev_dir;
+        prev_dir = direction
     }
 }
 
@@ -123,4 +167,25 @@ fn calc_pos(max_val: u16, value: u16, speed: i8) -> u16 {
     } else {
         return value - 1;
     }
+}
+
+fn draw_stat(mut sc: &Stdout, speed: u16) -> Result<()> {
+    sc.queue(MoveTo(0, 0))?;
+    sc.queue(Print(format!("speed: {}", speed)))?;
+
+    sc.flush()?;
+    Ok(())
+}
+
+fn eat(world: &mut World) -> Result<()> {
+    if world.snake.body[0].0 == world.foods[0].0 && world.snake.body[0].1 == world.foods[0].1 {
+        world.snake.body.push((
+            world.foods[0].0 + 1,
+            world.foods[0].1,
+            world.snake.body[0].2,
+        ));
+        world.foods.remove(0);
+    }
+
+    Ok(())
 }
