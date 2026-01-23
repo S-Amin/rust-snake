@@ -4,6 +4,8 @@ use std::{
     time::Duration,
 };
 
+use rand;
+
 use crossterm::{
     cursor::{Hide, MoveTo, Show},
     event::{self, Event, KeyCode},
@@ -16,8 +18,14 @@ struct World {
     max_x: u16,
     max_y: u16,
     snake: Snake,
-    foods: Vec<(u16, u16)>,
+    foods: Vec<(u16, u16, Eaten)>,
     died: bool,
+}
+
+#[derive(PartialEq, Eq, Clone, Copy, Debug)]
+enum Eaten {
+    Yes,
+    No,
 }
 
 struct Snake {
@@ -44,7 +52,7 @@ fn main() -> Result<()> {
             ],
             speed: 7,
         },
-        foods: vec![(10, 10), (20, 20), (40, 5)],
+        foods: vec![(10, 10, Eaten::No), (20, 20, Eaten::No), (40, 5, Eaten::No)],
         died: false,
     };
 
@@ -122,17 +130,22 @@ fn main() -> Result<()> {
 }
 
 fn physics(world: &mut World, tick: u16) -> Result<()> {
-    calc_snake_next_pos(world, tick);
     eat(world)?;
+    calc_snake_next_pos(world, tick);
     Ok(())
 }
 
 fn draw(mut sc: &Stdout, world: &World) -> Result<()> {
     sc.execute(Clear(ClearType::All))?;
 
-    // Draw head
-    sc.queue(MoveTo(world.snake.body[0].0, world.snake.body[0].1))?;
-    sc.queue(Print("■"))?;
+    // Draw foods
+    for f in &world.foods {
+        sc.queue(MoveTo(f.0, f.1))?.queue(Print("*"))?;
+    }
+
+    // Draw snake
+    sc.queue(MoveTo(world.snake.body[0].0, world.snake.body[0].1))?
+        .queue(Print("■"))?;
     for b in &world.snake.body[1..] {
         sc.queue(MoveTo(b.0, b.1))?;
         if b.2 == KeyCode::Up || b.2 == KeyCode::Down {
@@ -140,11 +153,6 @@ fn draw(mut sc: &Stdout, world: &World) -> Result<()> {
         } else {
             sc.queue(Print("■"))?;
         }
-    }
-
-    for f in &world.foods {
-        sc.queue(MoveTo(f.0, f.1))?;
-        sc.queue(Print("F"))?;
     }
 
     sc.flush()?;
@@ -197,13 +205,40 @@ fn show_stat(mut sc: &Stdout, world: &World, speed: u16) -> Result<()> {
 }
 
 fn eat(world: &mut World) -> Result<()> {
-    if world.snake.body[0].0 == world.foods[0].0 && world.snake.body[0].1 == world.foods[0].1 {
-        world.snake.body.push((
-            world.foods[0].0 + 1,
-            world.foods[0].1,
-            world.snake.body[0].2,
-        ));
-        world.foods.remove(0);
+    let li = world.snake.body.len() - 1;
+    let head = world.snake.body[0];
+
+    for i in (0..world.foods.len()).rev() {
+        // check if snake ate the food
+        if head.0 == world.foods[i].0 && head.1 == world.foods[i].1 && world.foods[i].2 == Eaten::No
+        {
+            world.foods[i].2 = Eaten::Yes;
+            let fx = rand::random_range(0..world.max_x);
+            let fy = rand::random_range(0..world.max_y);
+            world.foods.push((fx, fy, Eaten::No));
+        }
+
+        // add food to the tail
+        let tail = world.snake.body[li];
+        let food = &mut world.foods[i];
+        if tail.0 == food.0 && tail.1 == food.1 {
+            if tail.2 == KeyCode::Up {
+                food.1 += 1
+            }
+            if tail.2 == KeyCode::Down {
+                food.1 -= 1
+            }
+            if tail.2 == KeyCode::Left {
+                food.0 += 1
+            }
+            if tail.2 == KeyCode::Right {
+                food.0 -= 1
+            }
+
+            world.snake.body.push((food.0, food.1, tail.2));
+
+            world.foods.remove(i);
+        }
     }
 
     Ok(())
